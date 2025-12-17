@@ -10,30 +10,100 @@ import concurrent.futures
 import random
 import numpy as np
 import io
+import ssl
 
 # --- CONFIG & CONSTANTS ---
-MAX_WORKERS = 8
+MAX_WORKERS = 5  # Reduced for cloud environments to avoid rate limiting
+
+# Extended User Agent list with more realistic browser signatures
 USER_AGENTS = [
+    # Chrome on Windows
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36',
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/118.0.0.0 Safari/537.36',
+    'Mozilla/5.0 (Windows NT 11.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    # Chrome on Mac
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36',
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/115.0'
+    # Firefox
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0',
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:120.0) Gecko/20100101 Firefox/120.0',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:121.0) Gecko/20100101 Firefox/121.0',
+    # Edge
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0',
+    # Safari
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15',
 ]
 
-def get_random_agent(): return random.choice(USER_AGENTS)
-def random_sleep(min_s=0.5, max_s=1.5): time.sleep(random.uniform(min_s, max_s))
+# Browser configurations for cloudscraper
+BROWSER_CONFIGS = [
+    {'browser': 'chrome', 'platform': 'windows', 'desktop': True},
+    {'browser': 'chrome', 'platform': 'darwin', 'desktop': True},
+    {'browser': 'firefox', 'platform': 'windows', 'desktop': True},
+    {'browser': 'firefox', 'platform': 'darwin', 'desktop': True},
+]
+
+def get_random_agent(): 
+    return random.choice(USER_AGENTS)
+
+def get_random_browser_config():
+    return random.choice(BROWSER_CONFIGS)
+
+def random_sleep(min_s=1.0, max_s=3.0): 
+    """Increased delays for cloud environment to avoid rate limiting"""
+    time.sleep(random.uniform(min_s, max_s))
+
+def create_advanced_scraper():
+    """
+    Creates an advanced cloudscraper instance with anti-bot bypass features.
+    Uses randomized browser fingerprints and proper headers.
+    """
+    browser_config = get_random_browser_config()
+    
+    scraper = cloudscraper.create_scraper(
+        browser=browser_config,
+        delay=random.uniform(2, 5),  # Random delay between requests
+        interpreter='native',  # Use native JS interpreter
+    )
+    
+    # Set realistic headers
+    user_agent = get_random_agent()
+    scraper.headers.update({
+        'User-Agent': user_agent,
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+        'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
+        'Accept-Encoding': 'gzip, deflate, br',
+        'Connection': 'keep-alive',
+        'Upgrade-Insecure-Requests': '1',
+        'Sec-Fetch-Dest': 'document',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Site': 'none',
+        'Sec-Fetch-User': '?1',
+        'Cache-Control': 'max-age=0',
+        'sec-ch-ua': '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
+        'sec-ch-ua-mobile': '?0',
+        'sec-ch-ua-platform': '"Windows"',
+    })
+    
+    return scraper
 
 # --- ROBUST RETRY DECORATOR ---
-def robust_retry(max_attempts=3, delay=2):
+def robust_retry(max_attempts=5, delay=3):
+    """Enhanced retry decorator with exponential backoff"""
     def decorator(func):
         def wrapper(*args, **kwargs):
+            last_exception = None
             for attempt in range(max_attempts):
                 try:
                     return func(*args, **kwargs)
                 except Exception as e:
-                    if attempt == max_attempts - 1:
-                        # print(f"Failed after {max_attempts} attempts: {e}")
-                        return [] # Return empty list on failure for search functions
-                    time.sleep(delay * (attempt + 1)) # Exponential-ish backoff
+                    last_exception = e
+                    if attempt < max_attempts - 1:
+                        # Exponential backoff with jitter
+                        wait_time = delay * (2 ** attempt) + random.uniform(0, 1)
+                        time.sleep(wait_time)
+            # Return empty list on failure for search functions
+            return []
         return wrapper
     return decorator
 
@@ -95,8 +165,8 @@ def is_fuzzy_match(query, text, threshold=0.8):
 
 @st.cache_resource
 def get_scraper():
-    """Returns a cloudscraper instance."""
-    return cloudscraper.create_scraper()
+    """Returns an advanced cloudscraper instance with anti-bot features."""
+    return create_advanced_scraper()
 
 def search_book(book_name, author_name, scraper, debug=False, debug_area=None, max_pages=1):
     """
@@ -404,14 +474,18 @@ MAX_WORKERS = 5 # You can adjust this based on your system and network capabilit
 def parallel_search_book(args):
     """Wrapper for search_book to be used in ThreadPool"""
     book, author, debug, max_pg = args
-    # Create fresh scraper for thread safety/rotation
-    scraper = cloudscraper.create_scraper(browser={'browser': 'chrome', 'platform': 'windows', 'desktop': True})
+    # Create fresh advanced scraper for thread safety/rotation
+    scraper = create_advanced_scraper()
+    # Add initial delay to avoid overwhelming the server
+    random_sleep(0.5, 1.5)
     return search_book(book, author, scraper, debug=debug, max_pages=max_pg)
 
 def parallel_search_store(args):
     """Wrapper for seller store search"""
     sid, b, a = args
-    scraper = cloudscraper.create_scraper(browser={'browser': 'chrome', 'platform': 'windows', 'desktop': True})
+    scraper = create_advanced_scraper()
+    # Add initial delay to avoid overwhelming the server
+    random_sleep(0.5, 1.5)
     return search_seller_store(sid, b, a, scraper)
 
 def optimize_cart(book_list_parsed, debug=False, gap_filling=True, prioritize_price=False, shipping_cost=60.0, use_ilp=False):
